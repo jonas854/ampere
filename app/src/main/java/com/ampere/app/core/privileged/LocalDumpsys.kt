@@ -27,9 +27,7 @@ import java.io.InputStreamReader
 class LocalDumpsys(private val context: Context) {
 
     /** True once both one-time grants have been made. */
-    fun isGranted(): Boolean = REQUIRED.all {
-        context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED
-    }
+    fun isGranted(): Boolean = REQUIRED.all { context.isAmperePermissionGranted(it) }
 
     /**
      * Runs `dumpsys <args>` and hands its output to [consume] line by line, without holding

@@ -38,6 +38,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ampere.app.BuildConfig
 import com.ampere.app.R
@@ -46,6 +48,7 @@ import com.ampere.app.core.battery.CalibrationMode
 import com.ampere.app.core.battery.DiagnosticEntry
 import com.ampere.app.core.battery.TelemetryDiagnostics
 import com.ampere.app.core.data.AmpereSettings
+import com.ampere.app.core.privileged.SelfGrantStage
 import com.ampere.app.service.MonitorService
 import com.ampere.app.ui.components.AmpereMonogram
 import com.ampere.app.ui.components.GlassCard
@@ -70,6 +73,15 @@ fun SettingsRoute(graph: AppGraph) {
     LaunchedEffect(Unit) {
         graph.privilege.refresh()
         selfGrants = graph.privilege.selfGrantStates()
+    }
+    // Returning from the Shizuku app (authorize there) or from system settings must
+    // re-read the state; LaunchedEffect(Unit) alone kept showing the old "not
+    // connected" even after the user had authorized everything.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        scope.launch {
+            graph.privilege.refresh()
+            selfGrants = graph.privilege.selfGrantStates()
+        }
     }
     val allSelfGranted = selfGrants.values.all { it }
 
@@ -283,21 +295,30 @@ fun SettingsRoute(graph: AppGraph) {
                             val result = graph.privilege.grantSelfViaShizuku()
                             selfGrants = graph.privilege.selfGrantStates()
                             grantBusy = false
-                            val granted = result.filterValues { it }.keys
-                            val missing = result.filterValues { !it }.keys
-                            grantMessage = when {
-                                missing.isEmpty() ->
+                            val granted = result.perPermission.filterValues { it }.keys
+                            val missing = result.perPermission.filterValues { !it }.keys
+                            grantMessage = when (result.stage) {
+                                SelfGrantStage.OK ->
                                     "Concedido: DUMP, Acesso ao uso e Economia de bateria. " +
                                         "Se algo não atualizar na hora, reabra o app."
-                                granted.isNotEmpty() ->
+                                SelfGrantStage.PARTIAL ->
                                     "Concedido agora: ${granted.joinToString { shortPermission(it) }}. " +
-                                        "Faltou: ${missing.joinToString { shortPermission(it) }}."
-                                privilegeState.shizukuRunning ->
-                                    "O Shizuku recusou ou não conseguiu conceder. Autorize o Ampere " +
-                                        "no Shizuku e tente de novo."
-                                else ->
-                                    "O Shizuku não está ativo. Inicie-o e tente de novo — ou use " +
-                                        "os comandos via computador no Histórico."
+                                        "Faltou: ${missing.joinToString { shortPermission(it) }} " +
+                                        "(veja o log AmpereShizuku)."
+                                SelfGrantStage.NOT_RUNNING ->
+                                    "O Shizuku não está em execução neste aparelho. Abra o app " +
+                                        "Shizuku, inicie o serviço e tente de novo — ou use os " +
+                                        "comandos via computador no Histórico."
+                                SelfGrantStage.NOT_AUTHORIZED ->
+                                    "O Ampere não está autorizado no Shizuku. Autorize na caixa " +
+                                        "de diálogo do Shizuku (ou na lista de apps dele) e tente de novo."
+                                SelfGrantStage.CONNECT_FAILED ->
+                                    "O Shizuku está ativo, mas o Ampere não conseguiu conectar no " +
+                                        "serviço dele. Feche e abra o Ampere e tente de novo. " +
+                                        "Se repetir, envie o log: adb logcat -s AmpereShizuku"
+                                SelfGrantStage.GRANT_FAILED ->
+                                    "O Shizuku executou, mas o Android recusou as concessões " +
+                                        "(veja o log AmpereShizuku) — ou use os comandos via computador."
                             }
                         }
                     }

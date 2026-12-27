@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.os.IBinder
+import android.util.Log
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -33,12 +34,31 @@ class ShizukuBackend(private val context: Context) : PrivilegedBackend {
         ComponentName(context.packageName, ShizukuUserService::class.java.name),
     )
         .daemon(false)
-        .processNameSuffix("volt")
+        .processNameSuffix("ampere")
         .debuggable(false)
         .version(SERVICE_VERSION)
 
     /** True when the Shizuku service is running, regardless of whether we may use it. */
     fun isServiceRunning(): Boolean = runCatching { Shizuku.pingBinder() }.getOrDefault(false)
+
+    /** Drops the cached user service (binder died / Shizuku restarted); next use rebinds. */
+    fun invalidateService() {
+        service = null
+    }
+
+    /**
+     * Waits briefly for the Shizuku binder to appear. Right after a fresh install the
+     * provider broadcast that delivers the binder can lag a beat, so a single ping
+     * reads as "not running" even though Shizuku is up.
+     */
+    suspend fun awaitServiceRunning(timeoutMs: Long = BINDER_WAIT_MS): Boolean {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (true) {
+            if (isServiceRunning()) return true
+            if (System.currentTimeMillis() >= deadline) return false
+            kotlinx.coroutines.delay(BINDER_POLL_MS)
+        }
+    }
 
     fun hasPermission(): Boolean = runCatching {
         if (!Shizuku.pingBinder()) return false
@@ -69,13 +89,45 @@ class ShizukuBackend(private val context: Context) : PrivilegedBackend {
      * @return permission -> actually granted (verified), for every permission in
      *         [SELF_GRANT_PERMISSIONS].
      */
-    suspend fun grantSelfPermissions(): Map<String, Boolean> {
-        if (!isAvailable()) requestPermission()
-        if (!connect()) return SELF_GRANT_PERMISSIONS.associateWith { false }
-        return SELF_GRANT_PERMISSIONS.associateWith { permission ->
-            exec("pm grant ${context.packageName} $permission")
-            context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+    suspend fun grantSelfPermissions(): SelfGrantResult {
+        fun denied(stage: SelfGrantStage, detail: String = "") =
+            SelfGrantResult(stage, SELF_GRANT_PERMISSIONS.associateWith { false }, detail)
+
+        Log.i(TAG, "grantSelfPermissions: running=${isServiceRunning()} permitted=${hasPermission()}")
+        if (!isServiceRunning() && awaitServiceRunning()) {
+            Log.i(TAG, "grantSelfPermissions: binder appeared after wait; permitted=${hasPermission()}")
         }
+        if (!isServiceRunning()) {
+            Log.w(TAG, "grantSelfPermissions: Shizuku server not running (pingBinder=false)")
+            return denied(SelfGrantStage.NOT_RUNNING, "pingBinder=false")
+        }
+        if (!hasPermission()) {
+            val granted = requestPermission()
+            Log.i(TAG, "grantSelfPermissions: requestPermission -> $granted; now permitted=${hasPermission()}")
+            if (!granted || !hasPermission()) {
+                return denied(SelfGrantStage.NOT_AUTHORIZED, "permitted=${hasPermission()}")
+            }
+        }
+        if (!connect()) {
+            Log.w(TAG, "grantSelfPermissions: bindUserService failed after retries")
+            return denied(SelfGrantStage.CONNECT_FAILED, "bindUserService timeout/failed")
+        }
+
+        val perPermission = SELF_GRANT_PERMISSIONS.associateWith { permission ->
+            val out = execForOutput("pm grant ${context.packageName} $permission")
+            val grantedNow = context.isAmperePermissionGranted(permission)
+            Log.i(
+                TAG,
+                "pm grant ${permission.substringAfterLast('.')} -> granted=$grantedNow output=${out?.take(200)}",
+            )
+            grantedNow
+        }
+        val stage = when {
+            perPermission.values.all { it } -> SelfGrantStage.OK
+            perPermission.values.any { it } -> SelfGrantStage.PARTIAL
+            else -> SelfGrantStage.GRANT_FAILED
+        }
+        return SelfGrantResult(stage, perPermission)
     }
 
     /**
@@ -105,31 +157,49 @@ class ShizukuBackend(private val context: Context) : PrivilegedBackend {
 
     override suspend fun connect(): Boolean {
         service?.let { if (it.asBinder().isBinderAlive) return true }
-        if (!isAvailable()) return false
+        if (!isAvailable()) {
+            Log.w(TAG, "connect: Shizuku unavailable (running=${isServiceRunning()}, permitted=${hasPermission()})")
+            return false
+        }
 
-        val deferred = CompletableDeferred<IUserService?>()
-        val connection = object : ServiceConnection {
-            override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
-                val bound = if (binder != null && binder.pingBinder()) {
-                    IUserService.Stub.asInterface(binder)
-                } else {
-                    null
+        // Spawning the shell-UID user service is a cold start on a busy/slow device
+        // and a single 12s wait was not always enough; retry a few times, unbinding
+        // timed-out attempts so Shizuku does not hold a half-bound connection.
+        repeat(BIND_ATTEMPTS) { attempt ->
+            val deferred = CompletableDeferred<IUserService?>()
+            val connection = object : ServiceConnection {
+                override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+                    val bound = if (binder != null && binder.pingBinder()) {
+                        IUserService.Stub.asInterface(binder)
+                    } else {
+                        null
+                    }
+                    service = bound
+                    deferred.complete(bound)
                 }
-                service = bound
-                deferred.complete(bound)
+
+                override fun onServiceDisconnected(name: ComponentName?) {
+                    service = null
+                }
             }
 
-            override fun onServiceDisconnected(name: ComponentName?) {
-                service = null
+            val bound = try {
+                Shizuku.bindUserService(userServiceArgs, connection)
+                withTimeoutOrNull(BIND_TIMEOUT_MS) { deferred.await() }
+            } catch (e: Exception) {
+                Log.w(TAG, "connect attempt ${attempt + 1}: bind threw", e)
+                null
             }
+            if (bound != null) {
+                Log.i(TAG, "connect: user service bound on attempt ${attempt + 1}")
+                return true
+            }
+            Log.w(TAG, "connect attempt ${attempt + 1}/${BIND_ATTEMPTS}: timeout or null binder")
+            runCatching { Shizuku.unbindUserService(userServiceArgs, connection, true) }
+            service = null
         }
-
-        return try {
-            Shizuku.bindUserService(userServiceArgs, connection)
-            withTimeoutOrNull(BIND_TIMEOUT_MS) { deferred.await() } != null
-        } catch (e: Exception) {
-            false
-        }
+        Log.e(TAG, "connect: FAILED after $BIND_ATTEMPTS attempts")
+        return false
     }
 
     override suspend fun forceStop(packageName: String): PrivilegeResult =
@@ -216,10 +286,14 @@ class ShizukuBackend(private val context: Context) : PrivilegedBackend {
             "android.permission.WRITE_SECURE_SETTINGS",
         )
 
-        const val SERVICE_VERSION = 1
+        const val SERVICE_VERSION = 2
         const val PERMISSION_REQUEST_CODE = 5001
         const val PERMISSION_TIMEOUT_MS = 60_000L
         const val BIND_TIMEOUT_MS = 12_000L
+        const val BIND_ATTEMPTS = 3
+        const val BINDER_WAIT_MS = 5_000L
+        const val BINDER_POLL_MS = 250L
+        const val TAG = "AmpereShizuku"
 
         /**
          * Package names and setting keys are interpolated into a shell command, so they
@@ -231,4 +305,29 @@ class ShizukuBackend(private val context: Context) : PrivilegedBackend {
         fun isValidPackage(name: String): Boolean =
             name.isNotBlank() && SAFE_TOKEN.matches(name) && name.contains('.')
     }
+}
+
+/** Where a self-grant attempt stopped, so the UI can say exactly what to do next. */
+enum class SelfGrantStage {
+    /** Every permission verified granted. */
+    OK,
+    /** Shizuku server is not running at all (pingBinder=false). */
+    NOT_RUNNING,
+    /** Server running, but Ampere is not authorized in Shizuku (or dialog denied). */
+    NOT_AUTHORIZED,
+    /** Authorized, but binding the shell-UID user service kept failing/timing out. */
+    CONNECT_FAILED,
+    /** Connected and ran `pm grant`, but at least one permission did not stick. */
+    PARTIAL,
+    /** Connected, but `pm grant` stuck for none of the permissions. */
+    GRANT_FAILED,
+}
+
+/** Result of [ShizukuBackend.grantSelfPermissions]. Details are logged under `AmpereShizuku`. */
+data class SelfGrantResult(
+    val stage: SelfGrantStage,
+    val perPermission: Map<String, Boolean>,
+    val detail: String = "",
+) {
+    val allGranted: Boolean get() = perPermission.values.all { it }
 }

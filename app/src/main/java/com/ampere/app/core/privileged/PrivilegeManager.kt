@@ -7,9 +7,15 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
 import android.text.TextUtils
+import android.util.Log
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import rikka.shizuku.Shizuku
 
 /** Everything the UI needs to explain what Ampere can and cannot do right now. */
 data class PrivilegeState(
@@ -43,6 +49,29 @@ class PrivilegeManager(private val context: Context) {
 
     private val _state = MutableStateFlow(PrivilegeState())
     val state: StateFlow<PrivilegeState> = _state.asStateFlow()
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    init {
+        // Official Shizuku pattern: without these listeners nothing re-checks the
+        // connection when the Shizuku service starts/stops *after* Ampere is already
+        // running (typical on a second phone: open Ampere, then start Shizuku and
+        // authorize there, come back — the UI still showed "not connected").
+        // The sticky variant also fires immediately when the binder is already present.
+        runCatching {
+            Shizuku.addBinderReceivedListenerSticky {
+                Log.i(ShizukuBackend.TAG, "binder received; refreshing privilege state")
+                shizuku.invalidateService()
+                scope.launch { refresh() }
+            }
+            Shizuku.addBinderDeadListener {
+                Log.w(ShizukuBackend.TAG, "binder dead; refreshing privilege state")
+                shizuku.invalidateService()
+                scope.launch { refresh() }
+            }
+        }
+        scope.launch { refresh() }
+    }
 
     /** Re-reads every signal. Cheap; safe to call whenever the UI resumes. */
     suspend fun refresh(): PrivilegeState {
@@ -157,8 +186,7 @@ class PrivilegeManager(private val context: Context) {
     }
 
     fun canWriteSecureSettings(): Boolean =
-        context.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) ==
-            PackageManager.PERMISSION_GRANTED
+        context.isAmperePermissionGranted(Manifest.permission.WRITE_SECURE_SETTINGS)
 
     fun isShizukuInstalled(): Boolean = runCatching {
         context.packageManager.getPackageInfo(SHIZUKU_PACKAGE, 0)
@@ -185,7 +213,7 @@ class PrivilegeManager(private val context: Context) {
     /** Live state of the one-time grants (checked, not cached). */
     fun selfGrantStates(): Map<String, Boolean> =
         ShizukuBackend.SELF_GRANT_PERMISSIONS.associateWith { permission ->
-            context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+            context.isAmperePermissionGranted(permission)
         }
 
     /**
@@ -194,7 +222,7 @@ class PrivilegeManager(private val context: Context) {
      * running and this app authorized in it; the backend asks for that permission
      * first if needed.
      */
-    suspend fun grantSelfViaShizuku(): Map<String, Boolean> {
+    suspend fun grantSelfViaShizuku(): SelfGrantResult {
         val result = shizuku.grantSelfPermissions()
         refresh()
         return result

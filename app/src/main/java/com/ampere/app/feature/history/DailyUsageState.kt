@@ -7,6 +7,7 @@ import com.ampere.app.core.AppGraph
 import com.ampere.app.core.data.AppScreenTime
 import com.ampere.app.core.data.DayUsage
 import com.ampere.app.core.data.LogCoverage
+import com.ampere.app.core.privileged.SelfGrantStage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -68,17 +69,28 @@ class DailyUsageState(
         scope.launch {
             val result = graph.privilege.grantSelfViaShizuku()
             grantingViaShizuku = false
-            shizukuGrantMessage = if (result.values.all { it }) {
-                "Concedido pelo Shizuku. Carregando o histórico do Android…"
-            } else if (result.values.any { it }) {
-                "Concedido parcialmente. Faltou: " +
-                    result.filterValues { !it }.keys.joinToString { it.substringAfterLast('.') } +
-                    " — o comando via computador continua valendo."
-            } else {
-                "O Shizuku não está ativo ou o Ampere não foi autorizado nele. " +
-                    "Inicie o Shizuku, autorize o Ampere e tente de novo."
+            shizukuGrantMessage = when (result.stage) {
+                SelfGrantStage.OK ->
+                    "Concedido pelo Shizuku. Carregando o histórico do Android…"
+                SelfGrantStage.PARTIAL ->
+                    "Concedido parcialmente. Faltou: " +
+                        result.perPermission.filterValues { !it }.keys
+                            .joinToString { it.substringAfterLast('.') } +
+                        " — o comando via computador continua valendo."
+                SelfGrantStage.NOT_RUNNING ->
+                    "O Shizuku não está em execução. Abra o app Shizuku, inicie o serviço " +
+                        "e tente de novo."
+                SelfGrantStage.NOT_AUTHORIZED ->
+                    "O Ampere não está autorizado no Shizuku. Autorize na caixa de diálogo " +
+                        "dele e tente de novo."
+                SelfGrantStage.CONNECT_FAILED ->
+                    "Shizuku ativo, mas o Ampere não conseguiu conectar no serviço dele. " +
+                        "Feche e abra o app e tente de novo (log: AmpereShizuku)."
+                SelfGrantStage.GRANT_FAILED ->
+                    "O Android recusou as concessões via Shizuku neste aparelho " +
+                        "(log AmpereShizuku) — os comandos via computador continuam valendo."
             }
-            if (result.values.all { it }) load()
+            if (result.allGranted) load()
         }
     }
 

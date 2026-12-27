@@ -15,6 +15,9 @@ class AmpereApp : Application() {
     override fun onCreate() {
         super.onCreate()
         graph = AppGraph(this)
+        // Touch it now so the Shizuku binder listeners are registered right away;
+        // otherwise a Shizuku that starts later never triggers a state refresh.
+        graph.privilege
         createNotificationChannels()
 
         LevelLogWorker.schedule(this)

@@ -48,6 +48,40 @@ class DailyUsageState(
     var hourApps by mutableStateOf<List<AppScreenTime>?>(null)
         private set
 
+    /** True while a Shizuku self-grant is in flight (see [grantViaShizuku]). */
+    var grantingViaShizuku by mutableStateOf(false)
+        private set
+
+    /** Outcome of the last Shizuku self-grant attempt, in user terms. */
+    var shizukuGrantMessage by mutableStateOf<String?>(null)
+        private set
+
+    /**
+     * Grants DUMP + PACKAGE_USAGE_STATS to Ampere itself through Shizuku's shell
+     * identity — no PC needed. On success, reloads so the Android history import
+     * runs with the new grants.
+     */
+    fun grantViaShizuku() {
+        if (grantingViaShizuku) return
+        grantingViaShizuku = true
+        shizukuGrantMessage = "Pedindo ao Shizuku…"
+        scope.launch {
+            val result = graph.privilege.grantSelfViaShizuku()
+            grantingViaShizuku = false
+            shizukuGrantMessage = if (result.values.all { it }) {
+                "Concedido pelo Shizuku. Carregando o histórico do Android…"
+            } else if (result.values.any { it }) {
+                "Concedido parcialmente. Faltou: " +
+                    result.filterValues { !it }.keys.joinToString { it.substringAfterLast('.') } +
+                    " — o comando via computador continua valendo."
+            } else {
+                "O Shizuku não está ativo ou o Ampere não foi autorizado nele. " +
+                    "Inicie o Shizuku, autorize o Ampere e tente de novo."
+            }
+            if (result.values.all { it }) load()
+        }
+    }
+
     private var dayJob: Job? = null
     private var hourJob: Job? = null
 

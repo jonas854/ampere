@@ -49,8 +49,11 @@ que o Ampere lê fica no aparelho.
 ## Permissões opcionais via USB
 
 Tudo funciona sem nenhuma concessão manual. Para histórico antigo do Android,
-uso por app em mAh e Economia de bateria pelo Impulso, rode uma vez com o celular
-conectado e a depuração USB ativa:
+uso por app em mAh e Economia de bateria pelo Impulso, conceda uma vez — **sem
+computador, se você já usa o Shizuku**: em Configurações → Permissões e acesso →
+**Conceder permissões via Shizuku** (o Ampere usa a identidade shell do Shizuku
+para rodar `pm grant` em si mesmo; o Shizuku precisa estar ativo e o Ampere
+autorizado nele). Ou, com o celular conectado e a depuração USB ativa, rode:
 
 ```bash
 adb shell pm grant com.ampere.app android.permission.DUMP

@@ -24,9 +24,11 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
@@ -61,6 +63,15 @@ fun SettingsRoute(graph: AppGraph) {
     val context = LocalContext.current
     val settings by graph.prefs.settings.collectAsStateWithLifecycle(initialValue = AmpereSettings())
     val prefs = graph.prefs
+    val privilegeState by graph.privilege.state.collectAsStateWithLifecycle()
+    var selfGrants by remember { mutableStateOf(graph.privilege.selfGrantStates()) }
+    var grantBusy by remember { mutableStateOf(false) }
+    var grantMessage by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+        graph.privilege.refresh()
+        selfGrants = graph.privilege.selfGrantStates()
+    }
+    val allSelfGranted = selfGrants.values.all { it }
 
     LazyColumn(
         modifier = Modifier
@@ -247,9 +258,53 @@ fun SettingsRoute(graph: AppGraph) {
                 SectionLabel("Permissões e acesso")
                 Spacer(Modifier.height(4.dp))
                 ActionRow(
+                    title = if (allSelfGranted) "Permissões únicas: concedidas"
+                    else "Conceder permissões via Shizuku",
+                    subtitle = grantMessage ?: if (allSelfGranted) {
+                        "DUMP, Acesso ao uso e Economia de bateria já estão concedidos ao Ampere. " +
+                            "Permanecem após reinicializar, sem precisar de computador."
+                    } else if (privilegeState.shizukuPermission) {
+                        "Usa a identidade shell do Shizuku para conceder ao próprio Ampere " +
+                            "DUMP, Acesso ao uso e Economia de bateria — sem computador, uma vez só."
+                    } else {
+                        "Requer o Shizuku ativo e o Ampere autorizado nele (abaixo). Como alternativa, " +
+                            "conceda pelo computador com os comandos em Histórico."
+                    },
+                    trailing = when {
+                        grantBusy -> "…"
+                        allSelfGranted -> "OK"
+                        else -> "Conceder"
+                    },
+                ) {
+                    if (!grantBusy && !allSelfGranted) {
+                        grantBusy = true
+                        grantMessage = "Pedindo ao Shizuku…"
+                        scope.launch {
+                            val result = graph.privilege.grantSelfViaShizuku()
+                            selfGrants = graph.privilege.selfGrantStates()
+                            grantBusy = false
+                            val granted = result.filterValues { it }.keys
+                            val missing = result.filterValues { !it }.keys
+                            grantMessage = when {
+                                missing.isEmpty() ->
+                                    "Concedido: DUMP, Acesso ao uso e Economia de bateria. " +
+                                        "Se algo não atualizar na hora, reabra o app."
+                                granted.isNotEmpty() ->
+                                    "Concedido agora: ${granted.joinToString { shortPermission(it) }}. " +
+                                        "Faltou: ${missing.joinToString { shortPermission(it) }}."
+                                privilegeState.shizukuRunning ->
+                                    "O Shizuku recusou ou não conseguiu conceder. Autorize o Ampere " +
+                                        "no Shizuku e tente de novo."
+                                else ->
+                                    "O Shizuku não está ativo. Inicie-o e tente de novo — ou use " +
+                                        "os comandos via computador no Histórico."
+                            }
+                        }
+                    }
+                }
+                ActionRow(
                     "Economia de bateria sem Shizuku",
-                    "Permite que o Impulso ative a Economia de bateria. Execute uma vez em um computador (toque para " +
-                        "copiar): $SECURE_SETTINGS_GRANT",
+                    "Alternativa via computador (toque para copiar): $SECURE_SETTINGS_GRANT",
                 ) {
                     context.getSystemService(ClipboardManager::class.java)
                         ?.setPrimaryClip(ClipData.newPlainText("adb command", SECURE_SETTINGS_GRANT))
@@ -549,7 +604,12 @@ private fun SettingSlider(
 }
 
 @Composable
-private fun ActionRow(title: String, subtitle: String, onClick: () -> Unit) {
+private fun ActionRow(
+    title: String,
+    subtitle: String,
+    trailing: String = "Abrir",
+    onClick: () -> Unit,
+) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -570,7 +630,7 @@ private fun ActionRow(title: String, subtitle: String, onClick: () -> Unit) {
             )
         }
         Text(
-            "Abrir",
+            trailing,
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.primary,
         )
@@ -614,6 +674,13 @@ private fun describeCalibration(settings: AmpereSettings): String {
     val units = if (c.milliAmpUnits) "milliamps" else "microamps"
     val sign = if (c.signFlipped) ", sinal invertido" else ""
     return "$units$sign"
+}
+
+private fun shortPermission(permission: String): String = when (permission) {
+    "android.permission.DUMP" -> "DUMP"
+    "android.permission.PACKAGE_USAGE_STATS" -> "Acesso ao uso"
+    "android.permission.WRITE_SECURE_SETTINGS" -> "configurações seguras"
+    else -> permission.substringAfterLast('.')
 }
 
 private const val SECURE_SETTINGS_GRANT =

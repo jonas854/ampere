@@ -57,6 +57,28 @@ class ShizukuBackend(private val context: Context) : PrivilegedBackend {
     override suspend fun isAvailable(): Boolean = isServiceRunning() && hasPermission()
 
     /**
+     * Grants Ampere its own one-time USB permissions through Shizuku, with no PC.
+     *
+     * The user service runs as shell (UID 2000) — the same identity `adb shell` has —
+     * so `pm grant` works exactly as it does over USB for these `development`-flag
+     * permissions (all declared in the manifest, which `pm grant` requires). The
+     * grant is verified with [android.content.Context.checkSelfPermission] afterwards
+     * rather than trusting the exit code alone. Grants persist across reboots; only
+     * Shizuku itself needs restarting, and only if the user wants more shell actions.
+     *
+     * @return permission -> actually granted (verified), for every permission in
+     *         [SELF_GRANT_PERMISSIONS].
+     */
+    suspend fun grantSelfPermissions(): Map<String, Boolean> {
+        if (!isAvailable()) requestPermission()
+        if (!connect()) return SELF_GRANT_PERMISSIONS.associateWith { false }
+        return SELF_GRANT_PERMISSIONS.associateWith { permission ->
+            exec("pm grant ${context.packageName} $permission")
+            context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+        }
+    }
+
+    /**
      * Asks Shizuku for permission. The prompt is shown by the Shizuku app itself, so this
      * can be called without an Activity; the answer arrives on the listener.
      */
@@ -186,7 +208,14 @@ class ShizukuBackend(private val context: Context) : PrivilegedBackend {
         runCatching { svc.execute(arrayOf("sh", "-c", command)) }.getOrNull()
     }
 
-    private companion object {
+    companion object {
+        /** One-time grants Ampere can give itself via shell — see [grantSelfPermissions]. */
+        val SELF_GRANT_PERMISSIONS = listOf(
+            "android.permission.DUMP",
+            "android.permission.PACKAGE_USAGE_STATS",
+            "android.permission.WRITE_SECURE_SETTINGS",
+        )
+
         const val SERVICE_VERSION = 1
         const val PERMISSION_REQUEST_CODE = 5001
         const val PERMISSION_TIMEOUT_MS = 60_000L

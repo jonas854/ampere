@@ -292,9 +292,9 @@ private fun AccessCard(state: DailyUsageState, onGrantUsageAccess: () -> Unit) {
             Text(
                 (since?.let { "O Ampere registra desde $it. " } ?: "") +
                     "O próprio Android guarda cerca de duas semanas de histórico de bateria, incluindo dias " +
-                    "antes da instalação do Ampere. Para o Ampere ler esse histórico, conecte o celular " +
-                    "a um computador uma vez e execute estas duas linhas — nenhum outro app é necessário e " +
-                    "elas permanecem concedidas após reinicializar:",
+                    "antes da instalação do Ampere. Para o Ampere ler esse histórico, você pode conceder " +
+                    "as permissões pelo Shizuku (botão abaixo, sem computador) ou conectar o celular a um " +
+                    "computador uma vez e executar estas duas linhas — elas permanecem concedidas após reinicializar:",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -302,6 +302,24 @@ private fun AccessCard(state: DailyUsageState, onGrantUsageAccess: () -> Unit) {
             GRANT_COMMANDS.forEach { command ->
                 CopyableCommand(command)
                 Spacer(Modifier.height(6.dp))
+            }
+            TextButton(
+                onClick = { state.grantViaShizuku() },
+                contentPadding = PaddingValues(0.dp),
+                enabled = !state.grantingViaShizuku,
+            ) {
+                Text(
+                    if (state.grantingViaShizuku) "Concedendo pelo Shizuku…"
+                    else "Conceder com o Shizuku",
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            state.shizukuGrantMessage?.let { message ->
+                Text(
+                    message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
 

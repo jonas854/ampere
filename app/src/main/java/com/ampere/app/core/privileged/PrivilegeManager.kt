@@ -146,7 +146,9 @@ class PrivilegeManager(private val context: Context) {
     suspend fun putGlobalSetting(key: String, value: String): PrivilegeResult {
         activeBackend()?.let { return it.putGlobalSetting(key, value) }
         if (!canWriteSecureSettings()) {
-            return PrivilegeResult.Unsupported("Precisa da permissão única via USB.")
+            return PrivilegeResult.Unsupported(
+                "Precisa da permissão única — via USB ou pelo botão em Configurações → Permissões e acesso.",
+            )
         }
         val written = runCatching {
             Settings.Global.putString(context.contentResolver, key, value)
@@ -178,6 +180,24 @@ class PrivilegeManager(private val context: Context) {
         val granted = shizuku.requestPermission()
         refresh()
         return granted
+    }
+
+    /** Live state of the one-time grants (checked, not cached). */
+    fun selfGrantStates(): Map<String, Boolean> =
+        ShizukuBackend.SELF_GRANT_PERMISSIONS.associateWith { permission ->
+            context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+        }
+
+    /**
+     * Lets Ampere grant its own DUMP / PACKAGE_USAGE_STATS / WRITE_SECURE_SETTINGS
+     * through Shizuku's shell identity — no PC or USB cable needed. Requires Shizuku
+     * running and this app authorized in it; the backend asks for that permission
+     * first if needed.
+     */
+    suspend fun grantSelfViaShizuku(): Map<String, Boolean> {
+        val result = shizuku.grantSelfPermissions()
+        refresh()
+        return result
     }
 
     /** Opens the Play listing (or the installed app) for Shizuku. */

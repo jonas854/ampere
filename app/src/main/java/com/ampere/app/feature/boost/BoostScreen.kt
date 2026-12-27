@@ -1,0 +1,397 @@
+package com.ampere.app.feature.boost
+
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.ampere.app.core.AppGraph
+import com.ampere.app.core.boost.BoostAction
+import com.ampere.app.core.boost.BoostPhase
+import com.ampere.app.core.boost.BoostState
+import com.ampere.app.core.util.Fmt
+import com.ampere.app.ui.components.GlassCard
+import com.ampere.app.ui.components.SectionLabel
+import com.ampere.app.ui.components.AmpereIcons
+import com.ampere.app.ui.theme.AmpereText
+import com.ampere.app.ui.theme.AmperePalette
+import kotlinx.coroutines.launch
+import kotlin.math.sin
+
+@Composable
+fun BoostRoute(graph: AppGraph, autoStart: Boolean = false) {
+    val scope = rememberCoroutineScope()
+    val engine = remember { graph.boost }
+    val state by engine.state.collectAsStateWithLifecycle()
+
+    LaunchedEffect(autoStart) {
+        if (autoStart && state.phase == BoostPhase.IDLE) engine.boost()
+    }
+
+    BoostScreen(
+        state = state,
+        onBoost = { scope.launch { engine.boost() } },
+        onRestore = { scope.launch { engine.restore() } },
+        onDismiss = { engine.dismiss() },
+    )
+}
+
+@Composable
+private fun BoostScreen(
+    state: BoostState,
+    onBoost: () -> Unit,
+    onRestore: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = AmperePalette.colors
+    val running = state.phase != BoostPhase.IDLE && state.phase != BoostPhase.DONE
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .verticalScroll(rememberScrollState())
+            .windowInsetsPadding(WindowInsets.systemBars)
+            .padding(horizontal = 18.dp),
+    ) {
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "Impulsionar carregamento",
+            style = MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onBackground,
+        )
+        Text(
+            "Libera energia que o celular gasta consigo mesmo e mede o que mudou.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        Spacer(Modifier.height(14.dp))
+        BoostDial(state = state, running = running)
+
+        Spacer(Modifier.height(16.dp))
+
+        when (state.phase) {
+            BoostPhase.IDLE -> {
+                Button(
+                    onClick = onBoost,
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                ) {
+                    Icon(AmpereIcons.Boost, null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Iniciar impulso", fontWeight = FontWeight.SemiBold)
+                }
+            }
+
+            BoostPhase.DONE -> {
+                ResultCard(state)
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(
+                        onClick = onDismiss,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Concluído") }
+                    TextButton(onClick = onRestore, modifier = Modifier.weight(1f)) {
+                        Text("Retomar apps")
+                    }
+                }
+            }
+
+            else -> {
+                Text(
+                    state.message ?: "Trabalhando…",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                )
+            }
+        }
+
+        if (state.actions.isNotEmpty()) {
+            Spacer(Modifier.height(14.dp))
+            GlassCard {
+                SectionLabel("O que o Ampere fez")
+                Spacer(Modifier.height(8.dp))
+                state.actions.forEach { ActionRow(it) }
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+        HonestyCard()
+        Spacer(Modifier.height(100.dp))
+    }
+}
+
+@Composable
+private fun BoostDial(state: BoostState, running: Boolean) {
+    val colors = AmperePalette.colors
+    val transition = rememberInfiniteTransition(label = "boost")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = (2 * Math.PI).toFloat(),
+        animationSpec = infiniteRepeatable(tween(1600, easing = LinearEasing), RepeatMode.Restart),
+        label = "wave",
+    )
+    val progress by animateFloatAsState(state.progress, tween(600), label = "progress")
+
+    val accent = when {
+        state.phase == BoostPhase.DONE && (state.gainMa ?: 0f) > 20f -> colors.fast
+        state.phase == BoostPhase.DONE -> colors.slow
+        else -> MaterialTheme.colorScheme.primary
+    }
+
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .aspectRatio(1.35f),
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
+            val cx = size.width / 2f
+            val cy = size.height / 2f
+            val radius = size.minDimension / 2.6f
+
+            drawCircle(
+                brush = Brush.radialGradient(
+                    listOf(accent.copy(alpha = 0.18f), Color.Transparent),
+                    center = Offset(cx, cy),
+                    radius = radius * 1.9f,
+                ),
+                radius = radius * 1.9f,
+                center = Offset(cx, cy),
+            )
+
+            drawCircle(
+                color = Color.White.copy(alpha = 0.07f),
+                radius = radius,
+                center = Offset(cx, cy),
+                style = Stroke(width = 14f),
+            )
+            drawArc(
+                color = accent,
+                startAngle = -90f,
+                sweepAngle = 360f * progress,
+                useCenter = false,
+                topLeft = Offset(cx - radius, cy - radius),
+                size = androidx.compose.ui.geometry.Size(radius * 2, radius * 2),
+                style = Stroke(width = 14f, cap = StrokeCap.Round),
+            )
+
+            if (running) {
+                val points = 44
+                var previous: Offset? = null
+                for (i in 0..points) {
+                    val t = i / points.toFloat()
+                    val x = cx - radius * 0.72f + (radius * 1.44f * t)
+                    val envelope = sin(Math.PI * t).toFloat()
+                    val y = cy + sin(phase + t * 9f) * radius * 0.26f * envelope
+                    val p = Offset(x, y)
+                    previous?.let {
+                        drawLine(accent.copy(alpha = 0.85f), it, p, strokeWidth = 4f, cap = StrokeCap.Round)
+                    }
+                    previous = p
+                }
+            }
+        }
+
+        if (!running) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                val gain = state.gainMa
+                if (state.phase == BoostPhase.DONE && gain != null) {
+                    Text(
+                        text = (if (gain > 0) "+" else "") + Fmt.current(gain).orEmpty(),
+                        style = AmpereText.hero,
+                        color = accent,
+                    )
+                    Text(
+                        "variação em mA",
+                        style = AmpereText.unit,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    Icon(
+                        AmpereIcons.Boost,
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(52.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ResultCard(state: BoostState) {
+    val colors = AmperePalette.colors
+    val gain = state.gainMa
+    val accent = when {
+        gain == null -> colors.trickle
+        gain > 20f -> colors.fast
+        gain < -20f -> colors.warn
+        else -> colors.slow
+    }
+
+    GlassCard(accent = accent) {
+        SectionLabel("Resultado medido")
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            MetricColumn("Antes", Fmt.current(state.baselineMa), "mA")
+            MetricColumn("Depois", Fmt.current(state.resultMa), "mA")
+            MetricColumn(
+                "Variação",
+                gain?.let { (if (it > 0) "+" else "") + Fmt.current(it) },
+                "mA",
+                accent,
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        Text(
+            text = verdict(state),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+private fun verdict(state: BoostState): String {
+    val gain = state.gainMa
+        ?: return "Não foi possível ler a corrente de carregamento neste aparelho, então não há nada para comparar."
+    val pct = state.gainPercent
+    return when {
+        gain > 20f && pct != null ->
+            "A corrente de carregamento aumentou em ${Fmt.current(gain)} mA " +
+                "(${String.format(java.util.Locale.US, "%.0f", pct)}%). " +
+                "${state.appsFrozen} app(s) pararam de disputar energia."
+        gain > 20f -> "A corrente de carregamento aumentou em ${Fmt.current(gain)} mA."
+        gain < -20f ->
+            "A corrente na verdade caiu. Isso geralmente significa que a bateria está quase cheia e " +
+                "o carregador está reduzindo propositalmente, não que o impulso falhou."
+        else ->
+            "Nenhuma mudança relevante. Nada significativo consumia energia em " +
+                "segundo plano, o que é um bom sinal em vez de uma falha."
+    }
+}
+
+@Composable
+private fun MetricColumn(label: String, value: String?, unit: String, accent: Color? = null) {
+    Column(horizontalAlignment = Alignment.Start) {
+        SectionLabel(label)
+        Spacer(Modifier.height(4.dp))
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(
+                value ?: "—",
+                style = AmpereText.readout,
+                color = accent ?: MaterialTheme.colorScheme.onSurface,
+            )
+            if (value != null) {
+                Spacer(Modifier.width(3.dp))
+                Text(
+                    unit,
+                    style = AmpereText.unit,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 3.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActionRow(action: BoostAction) {
+    val colors = AmperePalette.colors
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .size(8.dp)
+                .clip(RoundedCornerShape(50))
+                .background(if (action.applied) colors.good else colors.trickle),
+        )
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                action.title,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                action.skippedReason ?: action.detail,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/**
+ * Says plainly what boost can and cannot do. Apps in this category routinely imply they
+ * make the charger deliver more power, which is not something software can do; being
+ * straight about it is the difference between a tool and a placebo.
+ */
+@Composable
+private fun HonestyCard() {
+    GlassCard {
+        SectionLabel("Como isso funciona")
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "Nenhum app pode aumentar a corrente que seu carregador entrega — isso é negociado " +
+                "entre o carregador e o chip de carregamento do celular, e o Android não expõe " +
+                "nenhuma forma de alterá-la.\n\n" +
+                "O que o Ampere pode fazer é cortar o que o celular gasta consigo mesmo. Cada " +
+                "miliampère que um app em segundo plano não usa vai para a bateria. " +
+                "Ele mede sua corrente real de carregamento, para os apps que você escolheu " +
+                "e mede novamente — inclusive quando a resposta é nenhuma mudança.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}

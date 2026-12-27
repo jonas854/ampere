@@ -8,23 +8,23 @@
 # Shizuku instantiates the user service reflectively in a separate shell-UID process,
 # so nothing in this APK references it by name and R8 would otherwise delete it —
 # along with the AIDL stub it is bound through.
--keep class com.voltcore.app.core.privileged.ShizukuUserService { *; }
--keep interface com.voltcore.app.core.privileged.IUserService { *; }
--keep class com.voltcore.app.core.privileged.IUserService$* { *; }
+-keep class com.ampere.app.core.privileged.ShizukuUserService { *; }
+-keep interface com.ampere.app.core.privileged.IUserService { *; }
+-keep class com.ampere.app.core.privileged.IUserService$* { *; }
 
 # The accessibility service and every manifest-declared component are constructed by
 # the framework from their names.
--keep class com.voltcore.app.core.privileged.ForceStopAccessibilityService { *; }
--keep class com.voltcore.app.service.** { *; }
+-keep class com.ampere.app.core.privileged.ForceStopAccessibilityService { *; }
+-keep class com.ampere.app.service.** { *; }
 
 # kotlinx.serialization
 -keepattributes *Annotation*, InnerClasses
 -dontnote kotlinx.serialization.**
--keepclassmembers class com.voltcore.app.** {
+-keepclassmembers class com.ampere.app.** {
     *** Companion;
     kotlinx.serialization.KSerializer serializer(...);
 }
--keepclasseswithmembers class com.voltcore.app.** {
+-keepclasseswithmembers class com.ampere.app.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
 

@@ -15,5 +15,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "VoltCore"
+rootProject.name = "Ampere"
 include(":app")

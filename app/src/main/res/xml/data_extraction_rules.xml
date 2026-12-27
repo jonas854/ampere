@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <data-extraction-rules>
     <cloud-backup>
+        <!-- Only sharedprefs are backed up; ampere.db stays out by construction. -->
         <include domain="sharedpref" path="." />
-        <exclude domain="database" path="voltcore.db" />
     </cloud-backup>
     <device-transfer>
         <include domain="sharedpref" path="." />

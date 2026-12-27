@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <full-backup-content>
+    <!-- Only sharedprefs are backed up; the history database (ampere.db) is
+         therefore excluded by construction — no <exclude> needed (lint FullBackupContent). -->
     <include domain="sharedpref" path="." />
-    <exclude domain="database" path="voltcore.db" />
 </full-backup-content>

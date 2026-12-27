@@ -8,15 +8,15 @@ plugins {
 }
 
 android {
-    namespace = "com.voltcore.app"
+    namespace = "com.ampere.app"
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "com.voltcore.app"
+        applicationId = "com.ampere.app"
         minSdk = 26
         targetSdk = 37
-        versionCode = 3
-        versionName = "1.1.1"
+        versionCode = 1
+        versionName = "1.0.0"
 
         vectorDrawables { useSupportLibrary = true }
     }
@@ -93,27 +93,27 @@ ksp {
  * AGP buries output at app/build/outputs/apk/<type>/app-<type>.apk, which is neither easy
  * to find nor obvious what it is once it lands in a Downloads folder.
  *
- *   ./gradlew :app:voltcoreApk          -> dist/VoltCore.apk
- *   ./gradlew :app:voltcoreApkRelease   -> dist/VoltCore-release.apk
+ *   ./gradlew :app:ampereApk          -> dist/Ampere.apk
+ *   ./gradlew :app:ampereApkRelease   -> dist/Ampere-release.apk
  */
 val distDir = rootProject.layout.projectDirectory.dir("dist")
 
-tasks.register<Copy>("voltcoreApk") {
+tasks.register<Copy>("ampereApk") {
     group = "distribution"
-    description = "Builds the debug APK and copies it to dist/VoltCore.apk"
+    description = "Builds the debug APK and copies it to dist/Ampere.apk"
     dependsOn("assembleDebug")
     from(layout.buildDirectory.dir("outputs/apk/debug")) { include("app-debug.apk") }
     into(distDir)
-    rename { "VoltCore.apk" }
+    rename { "Ampere.apk" }
 }
 
-tasks.register<Copy>("voltcoreApkRelease") {
+tasks.register<Copy>("ampereApkRelease") {
     group = "distribution"
-    description = "Builds the release APK and copies it to dist/VoltCore-release.apk"
+    description = "Builds the release APK and copies it to dist/Ampere-release.apk"
     dependsOn("assembleRelease")
     from(layout.buildDirectory.dir("outputs/apk/release")) { include("app-release.apk") }
     into(distDir)
-    rename { "VoltCore-release.apk" }
+    rename { "Ampere-release.apk" }
 }
 
 dependencies {
